@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>リリックリズム</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; background:#0b0b1c; color:#eee; font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;
+         display:flex; flex-direction:column; align-items:center; min-height:100vh; }
+  h1 { font-size:20px; margin:16px 0 8px; }
+  .panel { width:min(760px,96vw); display:flex; flex-direction:column; gap:10px; }
+  textarea, input[type=number] { background:#17173a; color:#fff; border:1px solid #334; border-radius:8px; padding:8px; font-size:16px; }
+  textarea { height:160px; width:100%; box-sizing:border-box; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  button { background:#ff3d7f; color:#fff; border:0; border-radius:10px; padding:12px 20px; font-size:16px; cursor:pointer; }
+  button.sub { background:#3a3a6a; }
+  small { color:#99a; }
+  #stage { width:min(760px,96vw); display:none; margin-top:12px; }
+  #wrap { position:relative; }
+  canvas { width:100%; height:300px; display:block; background:#11113a; border-radius:14px; touch-action:none; }
+  #lyric { text-align:center; font-size:26px; font-weight:700; min-height:36px; margin:10px 0; }
+  #hud { display:flex; justify-content:space-between; font-size:18px; }
+  #judge { position:absolute; left:0; right:0; top:90px; text-align:center; font-size:34px; font-weight:900;
+           pointer-events:none; opacity:0; transition:opacity .25s; text-shadow:0 0 12px #000; }
+  #result { display:none; text-align:center; font-size:18px; line-height:1.8; }
+</style>
+</head>
+<body>
+<h1>🎵 リリックリズム</h1>
+
+<div class="panel" id="setup">
+  <label>歌詞（1行ずつ改行。スペースは少し間を空けます）</label>
+  <textarea id="lyrics">네 심장 소리에 맞게 뛰기 시작해
+막이 끝날 때까지 예</textarea>
+  <div class="row">
+    <label>曲ファイル <input type="file" id="file" accept="audio/*"></label>
+  </div>
+  <div class="row">
+    <label>BPM <input type="number" id="bpm" value="120" min="40" max="300" style="width:80px"></label>
+    <label>最初の拍(秒) <input type="number" id="offset" value="2" step="0.05" min="0" style="width:80px"></label>
+    <label>1文字の長さ(拍) <input type="number" id="step" value="1" step="0.5" min="0.5" style="width:80px"></label>
+    <label><input type="checkbox" id="guide" checked> ガイド音</label>
+  </div>
+  <div class="row">
+    <button id="start">スタート</button>
+    <small>曲ファイルなしでも遊べます。Space / F / J / K キーか、画面タップで「パン！」</small>
+  </div>
+</div>
+
+<div id="stage">
+  <div id="hud"><span>SCORE <b id="score">0</b></span><span>COMBO <b id="combo">0</b></span><span id="acc"></span></div>
+  <div id="lyric"></div>
+  <div id="wrap">
+    <canvas id="cv"></canvas>
+    <div id="judge"></div>
+  </div>
+  <div class="row" style="justify-content:center;margin-top:10px"><button class="sub" id="stop">やめる</button></div>
+</div>
+
+<div id="result" class="panel"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const cv = $('cv'), g = cv.getContext('2d');
+const HIT_X_RATIO = 0.22, PX_PER_SEC = 420;
+const WIN = { perfect: 0.05, good: 0.11, miss: 0.16 };
+
+let audio = null, audioURL = null, actx = null;
+let notes = [], state = 'idle', startPerf = 0, lastBeat = -1, rafId = 0;
+let score = 0, combo = 0, maxCombo = 0, cnt = { perfect: 0, good: 0, miss: 0 };
+let bpm = 120, offset = 2, spb = 0.5, stepBeats = 1, endTime = 0, guide = true;
+
+$('file').onchange = e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  if (audioURL) URL.revokeObjectURL(audioURL);
+  audioURL = URL.createObjectURL(f);
+  audio = new Audio(audioURL);
+};
+
+// ---- 音 ----
+function ac() {
+  if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+  if (actx.state === 'suspended') actx.resume();
+  return actx;
+}
+function tone(freq, dur, vol, type = 'sine', slide = 0) {
+  const c = ac(), o = c.createOscillator(), gn = c.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, c.currentTime);
+  if (slide) o.frequency.exponentialRampToValueAtTime(freq * slide, c.currentTime + dur);
+  gn.gain.setValueAtTime(vol, c.currentTime);
+  gn.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + dur);
+  o.connect(gn).connect(c.destination);
+  o.start();
+  o.stop(c.currentTime + dur);
+}
+
+// ---- 譜面作成：1文字 = 1ノーツ ----
+function buildChart(text) {
+  const out = [];
+  let beat = 0;
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    for (const ch of [...line]) {
+      if (/\s/.test(ch)) { beat += 0.5; continue; }
+      out.push({ beat, time: offset + beat * spb, ch, line, state: null });
+      beat += stepBeats;
+    }
+    beat += 2; // 行の区切りの休符
+  }
+  return out;
+}
+
+// ---- 開始 ----
+$('start').onclick = () => {
+  bpm = +$('bpm').value || 120;
+  offset = +$('offset').value || 0;
+  stepBeats = +$('step').value || 1;
+  spb = 60 / bpm;
+  guide = $('guide').checked;
+  notes = buildChart($('lyrics').value);
+  if (!notes.length) { alert('歌詞を入れてください'); return; }
+  endTime = notes[notes.length - 1].time + 2;
+  score = combo = maxCombo = 0;
+  cnt = { perfect: 0, good: 0, miss: 0 };
+  lastBeat = -1;
+  $('setup').style.display = 'none';
+  $('result').style.display = 'none';
+  $('stage').style.display = 'block';
+  resize();
+  ac();
+  if (audio) { audio.currentTime = 0; audio.play(); }
+  startPerf = performance.now();
+  state = 'play';
+  rafId = requestAnimationFrame(loop);
+};
+
+// 曲があれば曲の再生位置、なければ経過時間を基準にする
+function now() {
+  return (audio && !audio.paused) ? audio.currentTime : (performance.now() - startPerf) / 1000;
+}
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = cv.clientWidth * dpr;
+  cv.height = cv.clientHeight * dpr;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+addEventListener('resize', () => { if (state === 'play') resize(); });
+
+// ---- メインループ ----
+function loop() {
+  if (state !== 'play') return;
+  const t = now();
+
+  if (guide && t >= offset) {
+    const b = Math.floor((t - offset) / spb);
+    if (b > lastBeat) { lastBeat = b; tone(880, 0.04, 0.12); }
+  }
+
+  for (const n of notes) {
+    if (!n.state && t - n.time > WIN.miss) {
+      n.state = 'miss';
+      cnt.miss++;
+      combo = 0;
+      judge('MISS', '#888');
+      tone(140, 0.15, 0.3, 'sawtooth', 0.6);
+    }
+  }
+
+  const cur = notes.find(n => n.time + 0.6 >= t);
+  if (cur && $('lyric').dataset.l !== cur.line) {
+    $('lyric').dataset.l = cur.line;
+    $('lyric').textContent = cur.line;
+  }
+
+  draw(t);
+  updateHud();
+
+  if (t > endTime || (audio && audio.ended)) { finish(); return; }
+  rafId = requestAnimationFrame(loop);
+}
+
+// ---- 描画：右から左へ流れてくるノーツ ----
+function draw(t) {
+  const W = cv.clientWidth, H = cv.clientHeight, hx = W * HIT_X_RATIO, cy = H * 0.5;
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = '#1c1c4a';
+  g.fillRect(0, cy - 32, W, 64);
+  g.beginPath();
+  g.arc(hx, cy, 34, 0, Math.PI * 2);
+  g.strokeStyle = '#ff3d7f';
+  g.lineWidth = 4;
+  g.stroke();
+  g.font = 'bold 24px sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  for (const n of notes) {
+    const x = hx + (n.time - t) * PX_PER_SEC;
+    if (x < -40 || x > W + 40) continue;
+    g.globalAlpha = n.state === 'miss' ? 0.35 : n.state ? 0.5 : 1;
+    g.beginPath();
+    g.arc(x, cy, 26, 0, Math.PI * 2);
+    g.fillStyle = n.state === 'miss' ? '#555' : n.state ? '#ffd34d' : '#fff';
+    g.fill();
+    g.fillStyle = '#111';
+    g.fillText(n.ch, x, cy);
+  }
+  g.globalAlpha = 1;
+}
+
+// ---- 入力 ----
+function hit() {
+  if (state !== 'play') return;
+  const t = now();
+  let best = null, bd = Infinity;
+  for (const n of notes) {
+    if (n.state) continue;
+    const d = Math.abs(t - n.time);
+    if (d < bd) { bd = d; best = n; }
+  }
+  if (!best || bd > WIN.miss) { tone(200, 0.06, 0.15, 'square'); return; } // 空振り
+  const kind = bd <= WIN.perfect ? 'perfect' : bd <= WIN.good ? 'good' : 'miss';
+  best.state = kind;
+  cnt[kind]++;
+  if (kind === 'miss') {
+    combo = 0;
+    tone(140, 0.15, 0.3, 'sawtooth', 0.6);
+  } else {
+    combo++;
+    maxCombo = Math.max(maxCombo, combo);
+    tone(kind === 'perfect' ? 620 : 520, 0.12, 0.4, 'triangle', 1.8); // 「パン！」
+    score += (kind === 'perfect' ? 100 : 50) * (1 + Math.min(combo, 50) / 50);
+  }
+  judge(kind.toUpperCase(), kind === 'perfect' ? '#ffd34d' : kind === 'good' ? '#6ee7ff' : '#888');
+}
+
+addEventListener('keydown', e => {
+  const tag = document.activeElement.tagName;
+  if (tag === 'TEXTAREA' || tag === 'INPUT') return;
+  if (['Space', 'KeyF', 'KeyJ', 'KeyK', 'KeyD'].includes(e.code)) {
+    e.preventDefault();
+    if (!e.repeat) hit();
+  }
+});
+cv.addEventListener('pointerdown', e => { e.preventDefault(); hit(); });
+
+// ---- 表示 ----
+function judge(text, color) {
+  const j = $('judge');
+  j.textContent = text;
+  j.style.color = color;
+  j.style.opacity = 1;
+  clearTimeout(j._t);
+  j._t = setTimeout(() => { j.style.opacity = 0; }, 400);
+}
+
+function updateHud() {
+  $('score').textContent = Math.round(score);
+  $('combo').textContent = combo;
+  const total = cnt.perfect + cnt.good + cnt.miss;
+  $('acc').textContent = total ? `PERFECT ${cnt.perfect} / GOOD ${cnt.good} / MISS ${cnt.miss}` : '';
+}
+
+$('stop').onclick = () => {
+  if (state === 'play') { state = 'end'; cancelAnimationFrame(rafId); if (audio) audio.pause(); }
+  $('stage').style.display = 'none';
+  $('setup').style.display = 'flex';
+};
+
+function finish() {
+  state = 'end';
+  cancelAnimationFrame(rafId);
+  if (audio) audio.pause();
+  const total = cnt.perfect + cnt.good + cnt.miss;
+  const acc = total ? Math.round((cnt.perfect + cnt.good * 0.5) / total * 100) : 0;
+  $('stage').style.display = 'none';
+  $('result').style.display = 'block';
+  $('result').innerHTML = `
+    <div style="font-size:30px;font-weight:bold">${Math.round(score)} 点</div>
+    <div>PERFECT ${cnt.perfect} / GOOD ${cnt.good} / MISS ${cnt.miss}</div>
+    <div>最大コンボ ${maxCombo} ・ 正確さ ${acc}%</div>
+    <div class="row" style="justify-content:center">
+      <button id="again">もう一回</button>
+      <button class="sub" id="edit">歌詞を編集</button>
+    </div>`;
+  $('again').onclick = () => $('start').click();
+  $('edit').onclick = () => { $('result').style.display = 'none'; $('setup').style.display = 'flex'; };
+}
+</script>
+</body>
+</html>
