@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>韓国語リーディング</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; background:#0b0b1c; color:#eee; font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif; }
+  header { padding:10px 16px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; border-bottom:1px solid #223; }
+  button { background:#3a3a6a; color:#fff; border:0; border-radius:8px; padding:8px 14px; font-size:15px; cursor:pointer; }
+  button.on { background:#ff3d7f; }
+  label { font-size:14px; }
+  #loader { padding:12px 16px; display:none; }
+  textarea { width:100%; height:140px; background:#17173a; color:#fff; border:1px solid #334; border-radius:8px; padding:8px; font-size:14px; box-sizing:border-box; }
+  small { color:#99a; }
+  .legend { display:flex; flex-wrap:wrap; gap:6px; font-size:13px; }
+  .chip { padding:3px 8px; border-radius:6px; color:#111; font-weight:700; }
+  #view { height:calc(100vh - 150px); overflow-y:auto; padding:12px 16px 90px; }
+  .line { padding:12px; border-bottom:1px solid #1d1d3d; border-radius:10px; }
+  .line.cur { background:#15153a; }
+  .blocks { display:flex; flex-wrap:wrap; gap:6px; font-size:22px; line-height:1.7; }
+  .blk { padding:3px 8px; border-radius:7px; color:#111; font-weight:700; cursor:pointer; user-select:none; }
+  .blk.sub { box-shadow:inset 0 -3px 0 rgba(0,0,0,.25); }
+  .ja { margin-top:6px; font-size:16px; color:#cfd3ff; min-height:22px; }
+  .quiz .ja { filter:blur(7px); cursor:pointer; }
+  .quiz .ja.open { filter:none; }
+  .nojp .ja { display:none; }
+  #gloss { position:fixed; left:0; right:0; bottom:0; background:#1a1a40; padding:12px 16px; font-size:16px; border-top:2px solid #ff3d7f; min-height:24px; }
+</style>
+</head>
+<body>
+<header>
+  <button id="toggleLoad">データ読込</button>
+  <button id="modeScroll" class="on">流れる</button>
+  <button id="modeQuiz">穴埋め</button>
+  <button id="tr" class="on">訳を表示</button>
+  <button id="play">▶ 再生</button>
+  <label>速さ <input type="range" id="speed" min="10" max="150" value="40"></label>
+  <div class="legend" id="legend"></div>
+</header>
+
+<div id="loader">
+  <textarea id="json" placeholder='{"title":"曲名","lines":[{"ko":"...","ja":"...","tokens":[{"t":"...","pos":"名詞","gloss":"..."}]}]}'></textarea>
+  <div style="margin-top:6px">
+    <button id="load" class="on">読み込む</button>
+    <small>※歌詞データは自分の手元で貼り付けて使ってください。リポジトリには入れていません。</small>
+  </div>
+</div>
+
+<div id="view"></div>
+<div id="gloss">ブロックをタップすると意味が出ます</div>
+
+<script>
+const POS = {
+  "名詞":"#e8a33d", "動詞":"#e0524f", "形容詞":"#4fb37a", "助詞":"#4a8fe0",
+  "副詞":"#3bb8b0", "代名詞":"#9a6fe0", "接尾":"#c77dba", "語尾":"#8a8fa8", "英語":"#e6e6e6"
+};
+const $ = id => document.getElementById(id);
+const view = $('view');
+let data = null, playing = false, lastT = 0;
+
+$('legend').innerHTML = Object.entries(POS)
+  .map(([k, c]) => `<span class="chip" style="background:${c}">${k}</span>`).join('');
+
+$('toggleLoad').onclick = () => { $('loader').style.display = $('loader').style.display === 'block' ? 'none' : 'block'; };
+
+$('load').onclick = () => {
+  try { data = JSON.parse($('json').value); }
+  catch (e) { alert('JSONが正しくありません: ' + e.message); return; }
+  render();
+  $('loader').style.display = 'none';
+};
+
+function render() {
+  view.innerHTML = '';
+  data.lines.forEach(ln => {
+    const d = document.createElement('div');
+    d.className = 'line';
+    const bl = document.createElement('div');
+    bl.className = 'blocks';
+    for (const tk of ln.tokens) {
+      // parts があれば単語を複数ブロックに分けて表示する（例：일으켰지 → 일으키 / 었 / 지）
+      const parts = tk.parts || [tk];
+      for (const p of parts) {
+        const b = document.createElement('span');
+        b.className = 'blk' + (tk.parts ? ' sub' : '');
+        b.style.background = POS[p.pos] || '#888';
+        b.textContent = p.t;
+        b.onclick = () => showGloss(p);
+        bl.appendChild(b);
+      }
+    }
+    const ja = document.createElement('div');
+    ja.className = 'ja';
+    ja.textContent = ln.ja || '';
+    ja.onclick = () => ja.classList.toggle('open');
+    d.append(bl, ja);
+    view.appendChild(d);
+  });
+}
+
+function showGloss(p) {
+  const g = $('gloss');
+  g.innerHTML = '';
+  const b = document.createElement('span');
+  b.className = 'blk';
+  b.style.background = POS[p.pos] || '#888';
+  b.textContent = p.t;
+  const info = document.createElement('span');
+  info.textContent = `  ${p.pos || ''}　${p.gloss || ''}`;
+  g.append(b, info);
+}
+
+// 流れモード / 穴埋めモード
+function setMode(m) {
+  view.classList.toggle('quiz', m === 'quiz');
+  $('modeScroll').classList.toggle('on', m === 'scroll');
+  $('modeQuiz').classList.toggle('on', m === 'quiz');
+}
+$('modeScroll').onclick = () => setMode('scroll');
+$('modeQuiz').onclick = () => setMode('quiz');
+
+$('tr').onclick = () => {
+  const on = $('tr').classList.toggle('on');
+  view.classList.toggle('nojp', !on);
+};
+
+$('play').onclick = () => {
+  playing = !playing;
+  $('play').textContent = playing ? '⏸ 止める' : '▶ 再生';
+};
+
+// 自動スクロールと現在行のハイライト
+function tick(ts) {
+  const dt = (ts - lastT) / 1000;
+  lastT = ts;
+  if (playing) view.scrollTop += (+$('speed').value) * dt;
+  const focus = view.scrollTop + view.clientHeight / 3;
+  let cur = null;
+  view.querySelectorAll('.line').forEach(el => {
+    const on = el.offsetTop <= focus;
+    el.classList.toggle('cur', false);
+    if (on) cur = el;
+  });
+  if (cur) cur.classList.add('cur');
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
