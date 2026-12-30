@@ -36,6 +36,8 @@
   .quiz .unit.open .gl { filter:none; }
   .sec { font-size:12px; color:#8fd; letter-spacing:.05em; margin:14px 0 4px; }
   .tip { margin-top:8px; font-size:13px; color:#ffd27a; background:#2a2410; border-left:3px solid #ffd27a; padding:6px 8px; border-radius:6px; }
+  .note { margin-top:8px; font-size:13px; color:#bfe3ff; background:#0f1d2e; border-left:3px solid #6ec1ff; padding:6px 8px; border-radius:6px; }
+  .info { font-size:14px; color:#e8e8ff; background:#1d1a3a; border-radius:10px; padding:8px 14px; margin:0 0 10px; }
   .points { background:#15153a; border-radius:10px; padding:10px 14px; font-size:14px; line-height:1.7; margin:0 0 10px; }
   #gloss { position:fixed; left:0; right:0; bottom:0; background:#1a1a40; padding:12px 16px; font-size:16px; border-top:2px solid #ff3d7f; min-height:24px; }
 </style>
@@ -94,6 +96,12 @@ $('load').onclick = () => {
 
 function render() {
   view.innerHTML = '';
+  if (data.info) {
+    const ib = document.createElement('div');
+    ib.className = 'info';
+    ib.textContent = data.info;
+    view.appendChild(ib);
+  }
   if (data.points) {
     const pb = document.createElement('div');
     pb.className = 'points';
@@ -149,6 +157,12 @@ function render() {
       tp.className = 'tip';
       tp.textContent = '発音: ' + ln.tip;
       d.appendChild(tp);
+    }
+    if (ln.note) {
+      const nt = document.createElement('div');
+      nt.className = 'note';
+      nt.textContent = '解説: ' + ln.note;
+      d.appendChild(nt);
     }
     view.appendChild(d);
   });
