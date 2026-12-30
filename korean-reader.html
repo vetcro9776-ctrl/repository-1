@@ -53,6 +53,7 @@
 <div id="loader">
   <textarea id="json" placeholder='{"title":"曲名","lines":[{"ko":"...","ja":"...","tokens":[{"t":"...","pos":"名詞","gloss":"..."}]}]}'></textarea>
   <div style="margin-top:6px">
+    <label>JSONファイルを選ぶ <input type="file" id="jf" accept=".json,application/json"></label>
     <button id="load" class="on">読み込む</button>
     <small>※歌詞データは自分の手元で貼り付けて使ってください。リポジトリには入れていません。</small>
   </div>
@@ -74,6 +75,12 @@ $('legend').innerHTML = Object.entries(POS)
   .map(([k, c]) => `<span class="chip" style="background:${c}">${k}</span>`).join('');
 
 $('toggleLoad').onclick = () => { $('loader').style.display = $('loader').style.display === 'block' ? 'none' : 'block'; };
+
+$('jf').onchange = e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  f.text().then(t => { $('json').value = t; $('load').click(); });
+};
 
 $('load').onclick = () => {
   try { data = JSON.parse($('json').value); }
