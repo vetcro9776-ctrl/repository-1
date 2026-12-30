@@ -34,6 +34,9 @@
   .nogloss .gl { display:none; }
   .quiz .gl { filter:blur(6px); cursor:pointer; }
   .quiz .unit.open .gl { filter:none; }
+  .sec { font-size:12px; color:#8fd; letter-spacing:.05em; margin:14px 0 4px; }
+  .tip { margin-top:8px; font-size:13px; color:#ffd27a; background:#2a2410; border-left:3px solid #ffd27a; padding:6px 8px; border-radius:6px; }
+  .points { background:#15153a; border-radius:10px; padding:10px 14px; font-size:14px; line-height:1.7; margin:0 0 10px; }
   #gloss { position:fixed; left:0; right:0; bottom:0; background:#1a1a40; padding:12px 16px; font-size:16px; border-top:2px solid #ff3d7f; min-height:24px; }
 </style>
 </head>
@@ -91,7 +94,24 @@ $('load').onclick = () => {
 
 function render() {
   view.innerHTML = '';
+  if (data.points) {
+    const pb = document.createElement('div');
+    pb.className = 'points';
+    const h = document.createElement('b');
+    h.textContent = '発音ポイント（よく出てくるパターン）';
+    pb.appendChild(h);
+    data.points.forEach(s => { const r = document.createElement('div'); r.textContent = s; pb.appendChild(r); });
+    view.appendChild(pb);
+  }
+  let lastSec = null;
   data.lines.forEach(ln => {
+    if (ln.sec && ln.sec !== lastSec) {
+      lastSec = ln.sec;
+      const sh = document.createElement('div');
+      sh.className = 'sec';
+      sh.textContent = ln.sec;
+      view.appendChild(sh);
+    }
     const d = document.createElement('div');
     d.className = 'line';
     const bl = document.createElement('div');
@@ -124,6 +144,12 @@ function render() {
     ja.textContent = ln.ja || '';
     ja.onclick = () => ja.classList.toggle('open');
     d.append(bl, ja);
+    if (ln.tip) {
+      const tp = document.createElement('div');
+      tp.className = 'tip';
+      tp.textContent = '発音: ' + ln.tip;
+      d.appendChild(tp);
+    }
     view.appendChild(d);
   });
 }
