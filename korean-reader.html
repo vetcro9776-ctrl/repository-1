@@ -25,7 +25,15 @@
   .ja { margin-top:6px; font-size:16px; color:#cfd3ff; min-height:22px; }
   .quiz .ja { filter:blur(7px); cursor:pointer; }
   .quiz .ja.open { filter:none; }
-  .nojp .ja { display:none; }
+  .ja { display:none; }
+  .full .ja { display:block; }
+  .unit { display:flex; flex-direction:column; align-items:center; gap:2px; }
+  .kana { font-size:12px; color:#aab; min-height:14px; }
+  .gl { font-size:13px; color:#ffe9a8; min-height:16px; text-align:center; }
+  .nokana .kana { display:none; }
+  .nogloss .gl { display:none; }
+  .quiz .gl { filter:blur(6px); cursor:pointer; }
+  .quiz .unit.open .gl { filter:none; }
   #gloss { position:fixed; left:0; right:0; bottom:0; background:#1a1a40; padding:12px 16px; font-size:16px; border-top:2px solid #ff3d7f; min-height:24px; }
 </style>
 </head>
@@ -34,7 +42,9 @@
   <button id="toggleLoad">データ読込</button>
   <button id="modeScroll" class="on">流れる</button>
   <button id="modeQuiz">穴埋め</button>
-  <button id="tr" class="on">訳を表示</button>
+  <button id="tk" class="on">読み</button>
+  <button id="tg" class="on">意味</button>
+  <button id="tr">全訳</button>
   <button id="play">▶ 再生</button>
   <label>速さ <input type="range" id="speed" min="10" max="150" value="40"></label>
   <div class="legend" id="legend"></div>
@@ -83,12 +93,23 @@ function render() {
       // parts があれば単語を複数ブロックに分けて表示する（例：일으켰지 → 일으키 / 었 / 지）
       const parts = tk.parts || [tk];
       for (const p of parts) {
+        // 1つのブロックごとに「読み（上）・韓国語・直訳（下）」を縦に並べる
+        const u = document.createElement('div');
+        u.className = 'unit';
+        const k = document.createElement('div');
+        k.className = 'kana';
+        k.textContent = p.kana || '';
         const b = document.createElement('span');
-        b.className = 'blk' + (tk.parts ? ' sub' : '');
+        b.className = 'blk';
         b.style.background = POS[p.pos] || '#888';
         b.textContent = p.t;
         b.onclick = () => showGloss(p);
-        bl.appendChild(b);
+        const gl = document.createElement('div');
+        gl.className = 'gl';
+        gl.textContent = p.gloss || '';
+        u.onclick = () => u.classList.toggle('open');
+        u.append(k, b, gl);
+        bl.appendChild(u);
       }
     }
     const ja = document.createElement('div');
@@ -121,9 +142,14 @@ function setMode(m) {
 $('modeScroll').onclick = () => setMode('scroll');
 $('modeQuiz').onclick = () => setMode('quiz');
 
+$('tk').onclick = () => {
+  view.classList.toggle('nokana', !$('tk').classList.toggle('on'));
+};
+$('tg').onclick = () => {
+  view.classList.toggle('nogloss', !$('tg').classList.toggle('on'));
+};
 $('tr').onclick = () => {
-  const on = $('tr').classList.toggle('on');
-  view.classList.toggle('nojp', !on);
+  view.classList.toggle('full', $('tr').classList.toggle('on'));
 };
 
 $('play').onclick = () => {
